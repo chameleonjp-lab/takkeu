@@ -125,6 +125,9 @@ jobs:
         run: |
           set -o pipefail
           takkeu_load_pattern='開始から実際|450の30球|555の30球'
+          if [ '${{ matrix.project }}' = 'chromium' ]; then
+            takkeu_load_pattern="$takkeu_load_pattern"'|(?:^| )(?:basic-play|contact)\.spec\.ts(?: |$)'
+          fi
           if [ '${{ matrix.suite }}' = 'load' ]; then
             npm run test:browser -- --project=${{ matrix.project }} --grep "$takkeu_load_pattern" 2>&1 | tee artifacts/browser.log
           else
