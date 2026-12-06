@@ -67,3 +67,7 @@
   .result-score { background: none !important; color: CanvasText !important; -webkit-text-stroke: 0 !important; }
   .result-lightning { display: none; }
 }
+
+.result-image-actions { margin: 8px 0 14px; border-top: 1px solid #293f4d; }
+.result-image-actions summary { cursor: pointer; min-height: 44px; padding-block: 8px; color: #acf2e2; }
+.result-image-actions .result-actions { margin-block: 8px; }

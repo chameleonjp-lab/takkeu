@@ -1,4 +1,5 @@
 import { activateShareLink } from './shareLink';
+import { createResultImageControls, resultImageMessages } from './resultImage';
 import courtPreviewUrl from './court-preview.png';
 import { CLEAR_SCORE, MAX_LOST_BALLS } from '../game/config';
 import type { GameSnapshot, PauseReason } from '../game/types';
@@ -75,6 +76,11 @@ export function createScreens(root: HTMLElement, actions: Actions) {
           <a class="button share-button" data-share-x aria-disabled="true" tabindex="-1" target="_blank" rel="noopener noreferrer">Xでシェア</a>
           <button type="button" class="button subtle" data-action="home">ホームへ</button></div>
 
+        <details class="result-image-actions" data-result-image-actions hidden>
+          <summary></summary>
+          <p data-result-image-status role="status"></p>
+          <div class="result-actions"><a class="button" data-result-image-save hidden></a><a class="button" data-result-image-intent target="_blank" rel="noopener noreferrer"></a></div>
+        </details>
         <p class="result-message" data-loss-limit-message hidden>累計${MAX_LOST_BALLS}球の落球で終了しました。</p><p class="result-message" data-ranking-participation>もう1ラリー、つないでみよう。</p>
         <div data-result-notices></div>
         <section class="ranking-panel" aria-labelledby="ranking-title"><p class="eyebrow">LEADERBOARD</p><h3 id="ranking-title">ランキング TOP 30</h3><p class="ranking-caption">新ルールの上限は3500ラリーです。過去の3000超・3500超の高スコアは旧ルールの記録として保持し、旧記録から殿堂番号は発行しません。</p><p data-ranking-message role="status">ランキングを読み込んでいます。</p>
@@ -153,6 +159,7 @@ export function createScreens(root: HTMLElement, actions: Actions) {
   let settingsOpen = false;
   const resultShare = get<HTMLAnchorElement>('[data-share-x]');
   let shareKey = '';
+  const resultImage = createResultImageControls(get<HTMLDetailsElement>('[data-result-image-actions]'));
   const setInert = (node: HTMLElement, value: boolean): void => {
     node.inert = value; node.toggleAttribute('inert', value);
   };
@@ -173,7 +180,12 @@ export function createScreens(root: HTMLElement, actions: Actions) {
   };
   const click = (event: MouseEvent): void => {
     const share = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('[data-share-home-x], [data-share-x]') : null;
-    if (share && doc.defaultView && activateShareLink(event, share, doc.defaultView, t('共有文をコピー'))) return;
+    if (share && doc.defaultView) {
+      const host = doc.defaultView;
+      const openText = () => activateShareLink(event, share, host, t('共有文をコピー'));
+      if (share === resultShare && resultImage.activate(event, share, openText)) return;
+      if (openText()) return;
+    }
     const target = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-action]') : null;
     if (!target || target.closest('[hidden], [inert]') || target.matches(':disabled')) return;
     event.preventDefault();
@@ -217,14 +229,41 @@ export function createScreens(root: HTMLElement, actions: Actions) {
   root.addEventListener('change', change);
   const setText = (selector: string, value: string): void => { const node = get(selector); if (node.textContent !== value) node.textContent = value; };
   const updateShare = (): void => {
-    if (phase !== 'gameover' && shareKey === 'inactive') return;
-    const number = hallState.status === 'registered' ? hallState.hall.number : undefined;
-    const key = phase === 'gameover' ? `${resultScore}:${cleared}:${number ?? ''}:${getLanguage()}` : 'inactive';
+    const snapshot = latestSnapshot;
+    const ready = phase === 'gameover' && !preparing && !finishing && snapshot !== null;
+    const number = cleared && hallState.status === 'registered' ? hallState.hall.number : undefined;
+    const language = getLanguage();
+    const key = ready ? JSON.stringify([snapshot.runId, resultScore, cleared, number, snapshot.lostBallCount, preferences.bestScore, language]) : 'inactive';
     if (shareKey === key) return;
     shareKey = key;
-    const url = phase === 'gameover' ? scoreShareUrl(resultScore, cleared, number) : null;
-    if (url) { resultShare.href = url; resultShare.removeAttribute('aria-disabled'); resultShare.removeAttribute('tabindex'); }
-    else { resultShare.removeAttribute('href'); resultShare.setAttribute('aria-disabled', 'true'); resultShare.tabIndex = -1; }
+    const url = ready ? scoreShareUrl(resultScore, cleared, number) : null;
+    const labels = { ...resultImageMessages(language), save: t('画像を保存'), intent: t('Xでシェア') };
+    if (!url || !ready) {
+      resultShare.removeAttribute('href'); resultShare.setAttribute('aria-disabled', 'true'); resultShare.tabIndex = -1;
+      resultImage.set(null, null, labels);
+      return;
+    }
+    resultShare.href = url; resultShare.removeAttribute('aria-disabled'); resultShare.removeAttribute('tabindex');
+    const message = new URL(url).searchParams.get('text') ?? '';
+    const getText = (selector: string) => get(selector).textContent?.trim() ?? '';
+    resultImage.set({
+      title: t('タッケウ'),
+      outcome: getText('[data-result] .result-header .eyebrow'),
+      score: resultScore,
+      label: getText('[data-result] .result-label'),
+      unit: getText('[data-result] .result-unit'),
+      scoreColor: result.dataset.scoreColor ?? 'normal',
+      tier: result.dataset.resultTier ?? 'normal',
+      comment: getText('[data-result-comment]'),
+      best: getText('[data-result] .result-best'),
+      loss: get('[data-loss-limit-message]').hidden ? '' : getText('[data-loss-limit-message]'),
+      hall: number === undefined ? '' : t('殿堂登録 第{number}号', { number }),
+      cleared,
+      shareText: message.split('\n').filter(line => line.trim() !== RANKING_CONFIG.canonicalUrl).join('\n'),
+      publicUrl: RANKING_CONFIG.canonicalUrl,
+      language,
+      filename: 'takkeu-result.png',
+    }, url, labels);
   };
   const updateCertificate = (): void => {
     certificate.set(cleared && certificateBase ? { ...certificateBase,
@@ -324,7 +363,7 @@ export function createScreens(root: HTMLElement, actions: Actions) {
   return {
     canvas, surface, canvasWrap: get<HTMLElement>('.canvas-wrap'),
     playerName() { return get<HTMLInputElement>('[data-player-name]').value; },
-    setPreparing(value:boolean) { preparing=value;updateVisibility(); },
+    setPreparing(value:boolean) { preparing=value;updateVisibility();updateShare(); },
     setPlayerName(value: string) { get<HTMLInputElement>('[data-player-name]').value = value; },
     setStarting(starting: boolean) {
       for (const button of root.querySelectorAll<HTMLButtonElement>('[data-action="start"], [data-action="retry"]')) { button.disabled = starting; button.setAttribute('aria-busy', String(starting)); }
@@ -378,7 +417,6 @@ export function createScreens(root: HTMLElement, actions: Actions) {
       setText('[data-score]', String(snapshot.score)); setText('[data-balls]', String(remaining)); setText('[data-result-score]', String(snapshot.score));
       setText('[data-losses]', `${snapshot.lostBallCount} / ${MAX_LOST_BALLS}`);
       get('[data-loss-limit-message]').hidden = snapshot.phase !== 'gameover' || snapshot.lostBallCount < MAX_LOST_BALLS;
-      updateShare();
       if (lastPhase !== snapshot.phase) {
         announcementSource = snapshot.phase === 'paused' ? '一時停止中。再開ボタンで続けられます。'
           : snapshot.phase === 'gameover' ? cleared ? '3500ラリー達成。ゲームクリア！{score}ラリー。残球数{remaining}。'
@@ -397,6 +435,7 @@ export function createScreens(root: HTMLElement, actions: Actions) {
       const nextDisplayKey = `${snapshot.phase}:${snapshot.score}:${snapshot.lostBallCount}:${remaining}:${snapshot.pauseReason}:${cleared}`;
       if (displayKey !== nextDisplayKey) { displayKey = nextDisplayKey; displaySnapshotText(snapshot, remaining); }
       lastRemaining = remaining;
+      updateShare();
       if (lastFinishing && !finishing && phase === 'gameover') result.querySelector<HTMLElement>('[data-action="retry"]:not(:disabled)')?.focus({ preventScroll: true });
       lastFinishing = finishing;
     },
@@ -409,12 +448,13 @@ export function createScreens(root: HTMLElement, actions: Actions) {
       quality.value = value.quality;
       for (const best of root.querySelectorAll('[data-best]')) best.textContent = String(value.bestScore);
       get<HTMLAnchorElement>('[data-share-home-x]').href = homeShareUrl(value.bestScore);
+      updateShare();
     },
     setStorageAvailable(available: boolean) { get('[data-storage-notice]').hidden = available; },
     setContextAvailable(available: boolean) {
       for (const button of root.querySelectorAll<HTMLButtonElement>('[data-action="resume"], [data-action="retry"]')) button.disabled = !available;
       if (phase === 'paused' && (!overlay.contains(doc.activeElement) || doc.activeElement?.matches(':disabled'))) focusPause();
     },
-    dispose() { unsubscribeLanguage(); certificate.dispose(); resultEffects.dispose(); root.removeEventListener('click', click); root.removeEventListener('keydown', keydown); root.removeEventListener('input', input); root.removeEventListener('change', change); root.innerHTML = ''; },
+    dispose() { unsubscribeLanguage(); resultImage.dispose(); certificate.dispose(); resultEffects.dispose(); root.removeEventListener('click', click); root.removeEventListener('keydown', keydown); root.removeEventListener('input', input); root.removeEventListener('change', change); root.innerHTML = ''; },
   };
 }
