@@ -27,6 +27,12 @@ create table private.takkeu_guest_batch_origin_day (
   play_day date not null check(isfinite(play_day))
 );
 create index on private.takkeu_guest_batch_origin_day(play_day);
+create table private.takkeu_guest_batch_rejection (
+ producer_id uuid not null, ordinal bigint not null, rejected_id uuid not null,
+ primary key(producer_id,ordinal)
+);
+alter table private.takkeu_guest_batch_rejection enable row level security;
+revoke all on table private.takkeu_guest_batch_rejection from public,anon,authenticated;
 alter table private.takkeu_guest_batch_policy enable row level security;
 alter table private.takkeu_guest_batch_cursor enable row level security;
 alter table private.takkeu_guest_batch_origin_day enable row level security;
@@ -43,7 +49,7 @@ declare
  slots integer;
  added integer := 0;
  v_day date := (statement_timestamp() at time zone 'Asia/Tokyo')::date;
- edge timestamptz := date_trunc('minute',statement_timestamp());
+ edge timestamptz;
  policy private.takkeu_guest_batch_policy%rowtype;
 begin
  if p_producer is null or p_from is null or p_from<0 or p_from>1000000000000
@@ -58,13 +64,21 @@ begin
  end if;
  select * into policy from private.takkeu_guest_batch_policy where singleton for update nowait;
  if not found or not policy.accepting then return jsonb_build_object('status','hold'); end if;
+ -- Use time sampled under the lock and never move the committed budget backward.
+ edge := greatest(date_trunc('minute',clock_timestamp()),policy.budget_minute);
  if not exists(select 1 from public.games where game_slug='takkeu' and is_active and submission_mode='shared') then
   return jsonb_build_object('status','hold');
  end if;
  select accepted into pos from private.takkeu_guest_batch_cursor where producer_id=p_producer;
  pos := coalesce(pos,0);
  if p_from>pos then return jsonb_build_object('status','retry_gap','accepted',pos); end if;
- if p_from+n<=pos then return jsonb_build_object('status','ok','accepted',pos,'added',0); end if;
+ if p_from+n<=pos then
+  if n=1 and exists(select 1 from private.takkeu_guest_batch_rejection
+                 where producer_id=p_producer and ordinal=p_from+1 and rejected_id=p_ids[1]) then
+   return jsonb_build_object('status','rejected','accepted',p_from+1,'sequence',p_from+1,'added',0);
+  end if;
+  return jsonb_build_object('status','ok','accepted',pos,'added',0);
+ end if;
  first_idx := (pos-p_from+1)::integer;
  for k in first_idx..n loop
   if not pg_try_advisory_xact_lock(hashtextextended(p_ids[k]::text,0::bigint)) then
@@ -76,6 +90,15 @@ begin
    or exists(select 1 from private.takkeu_guest_plays_v1 where start_id=p_ids[k] and client_version<>p_version)
    or exists(select 1 from private.takkeu_guest_batch_origin_day where start_id=p_ids[k] and play_day<>p_days[k])
    or (p_days[k]<policy.first_day and not exists(select 1 from private.takkeu_guest_plays_v1 where start_id=p_ids[k])) then
+    if n=1 and p_from=pos then
+     -- A single sequenced rejection is acknowledged for this exact UUID,
+     -- but never inserted into the count or assigned a play day.
+     insert into private.takkeu_guest_batch_rejection values(p_producer,pos+1,p_ids[k])
+     on conflict(producer_id,ordinal) do nothing;
+     insert into private.takkeu_guest_batch_cursor values(p_producer,pos+1)
+     on conflict(producer_id) do update set accepted=greatest(takkeu_guest_batch_cursor.accepted,excluded.accepted);
+     return jsonb_build_object('status','rejected','accepted',pos+1,'sequence',pos+1,'added',0);
+    end if;
     return jsonb_build_object('status','invalid','accepted',pos,'sequence',p_from+k);
   end if;
  end loop;
