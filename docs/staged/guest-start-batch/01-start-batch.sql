@@ -115,7 +115,10 @@ begin
  insert into private.takkeu_guest_batch_cursor values(p_producer,pos)
  on conflict(producer_id) do update set accepted=greatest(takkeu_guest_batch_cursor.accepted,excluded.accepted);
  if added>0 then update private.takkeu_guest_batch_policy set used=120-slots+added,budget_minute=edge where singleton; end if;
- return jsonb_build_object('status',case when pos<p_from+n then 'retry_limit' else 'ok' end,'accepted',pos,'added',added);
+ if pos<p_from+n then return jsonb_build_object('status','retry_limit','accepted',pos,'added',added,
+   'retry_after_seconds',greatest(1,ceil(extract(epoch from edge+interval '1 minute'-clock_timestamp())))::integer);
+ end if;
+ return jsonb_build_object('status','ok','accepted',pos,'added',added);
 exception when lock_not_available then return jsonb_build_object('status','retry_busy');
 end
 $fn$;

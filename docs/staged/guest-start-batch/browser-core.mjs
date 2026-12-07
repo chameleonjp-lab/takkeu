@@ -36,7 +36,7 @@ export function createTakkeuBatchCandidate({store,send,uuid,now=Date.now,interva
       const token=uuid();if(!idre.test(token))throw Error('invalid lease token');
       st.lease={token,until:t+leaseMs};
       await tx.setState(st);
-      return {token,from:st.ack,producer:st.producer,ids:rows.map(r=>r.id),days:rows.map(r=>r.day),blocked:st.blocked?.n===st.ack+1?st.blocked:null};
+      return {token,from:st.ack,producer:st.producer,queuedAtClaim:st.total,ids:rows.map(r=>r.id),days:rows.map(r=>r.day),blocked:st.blocked?.n===st.ack+1?st.blocked:null};
     });
   }
   async function flush({early=false}={}) {
@@ -65,7 +65,10 @@ export function createTakkeuBatchCandidate({store,send,uuid,now=Date.now,interva
         }
         const partial=st.ack<max;
         st.attempts=partial?st.attempts+1:0;
-        st.due=st.ack===st.total?null:st.blocked?now():now()+interval*(partial?Math.min(8,2**st.attempts):1);
+        const hinted=reply.retry_after_seconds;
+        const retryWait=Number.isSafeInteger(hinted)&&hinted>=1&&hinted<=480?hinted*1000:interval*Math.min(8,2**st.attempts);
+        const backlog=req.queuedAtClaim>max;
+        st.due=st.ack===st.total?null:st.blocked?now():now()+(partial?retryWait:backlog?1000:interval);
       }else{
         st.attempts++;st.due=now()+interval*Math.min(8,2**st.attempts);
       }
