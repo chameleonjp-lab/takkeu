@@ -56,3 +56,10 @@ localStorageにID別の退避記録を先に書きます。開き直したら同
 追加検証:
 - `node docs/staged/guest-start-batch/verify-midnight.mjs`: 受信側の時刻だけを試験値へ固定し、境界前後の受け付けと元の日付を確認。
 - `node docs/staged/guest-start-batch/verify-browser-journal-reopen.mjs`: 最初のタブでIndexedDBと通信が使えないまま閉じ、再開・応答消失・再送を経て1件だけ登録。
+
+試験用の送信処理は接続開始と応答本文の両方に時間切れを設け、再送の占有期間より先に解除します。
+終了時送信は可能な範囲で行い、応答が確定しなければ同じIDのまま保留します。
+接続先は呼び出し側が明示指定し、現在の公開アプリには設定していません。
+認証エラーや想定外の応答を「開始記録が無効」と判定しません。
+`node --test docs/staged/guest-start-batch/browser-transport.test.mjs` と
+`node docs/staged/guest-start-batch/verify-browser-transport.mjs` で再現できます。
