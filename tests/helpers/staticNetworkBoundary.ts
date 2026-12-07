@@ -9,7 +9,8 @@ export async function isolatedStaticRoute(route: Route, unexpected: string[]): P
   // The same exact origin and read-only method checks above still apply.
   if (url.protocol === 'blob:') { await route.continue(); return; }
   // Fetch only the exact local URL. Never follow a redirect outside the routing boundary.
-  const response = await route.fetch({ maxRedirects: 0 });
+  // Playwright retries only a transport reset (ECONNRESET), not HTTP responses.
+  const response = await route.fetch({ maxRedirects: 0, maxRetries: 1 });
   if (response.status() >= 300 && response.status() < 400) {
     unexpected.push('local static redirect'); await route.abort('blockedbyclient'); return;
   }

@@ -291,10 +291,21 @@ test('language switches discard a pending PNG and revoke each of three real cert
   await page.addInitScript(() => {
     const urls = { created: [] as string[], revoked: [] as string[] };
     window.i18nCertificateUrls = urls;
+    const certificateBlobs = new WeakSet<Blob>();
+    const toBlob = HTMLCanvasElement.prototype.toBlob;
+    HTMLCanvasElement.prototype.toBlob = function (callback, type, quality) {
+      // Result sharing also produces PNG object URLs. The certificate's fixed
+      // 900×1200 canvas identifies its own encoder output even if no URL is assigned to an image.
+      const isCertificate = this.width === 900 && this.height === 1200;
+      return toBlob.call(this, blob => {
+        if (blob && isCertificate && blob.type === 'image/png') certificateBlobs.add(blob);
+        callback(blob);
+      }, type, quality);
+    };
     const create = URL.createObjectURL.bind(URL), revoke = URL.revokeObjectURL.bind(URL);
     URL.createObjectURL = object => {
       const value = create(object);
-      if (object instanceof Blob && object.type === 'image/png') urls.created.push(value);
+      if (object instanceof Blob && certificateBlobs.has(object)) urls.created.push(value);
       return value;
     };
     URL.revokeObjectURL = value => { if (urls.created.includes(value)) urls.revoked.push(value); revoke(value); };
