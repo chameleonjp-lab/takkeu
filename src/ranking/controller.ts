@@ -21,8 +21,10 @@ function isPending(value: unknown): value is PendingResult {
   const row = value as Partial<PendingResult>, play = row.play;
   return !!play && validUuid(play.startId) && validUuid(play.playId) && typeof play.displayName === 'string' && play.displayName.length > 0 && [...play.displayName].length <= config.maxNameLength && typeof play.normalizedName === 'string' && validUuid(row.submissionId) && validScore(row.score) && (row.lostBalls === undefined || validLostBalls(row.lostBalls)) && (row.scoreAcknowledged === undefined || typeof row.scoreAcknowledged === 'boolean') && validPendingContract(row as PendingResult);
 }
-export function createRankingController(storage: StorageLike, api: RankingApi = createRankingClient(), onChange: (state: RankingState) => void = () => {}, onSubmission: (event: SubmissionEvent) => void = () => {}) {
+export type GuestStartRoute = Readonly<{ record(): void }>;
+export function createRankingController(storage: StorageLike, api: RankingApi = createRankingClient(), onChange: (state: RankingState) => void = () => {}, onSubmission: (event: SubmissionEvent) => void = () => {}, guestStartRoute?: GuestStartRoute) {
   const guests = createGuestPlayCounter(storage, api);
+  const recordGuest = () => { if (guestStartRoute) guestStartRoute.record(); else guests.record(); };
   const read = (key: string): unknown => { try { return JSON.parse(storage.getItem(key) ?? 'null'); } catch { return null; } };
   const save = (key: string, value: unknown): void => { try { storage.setItem(key, JSON.stringify(value)); } catch { /* Keep the in-memory record and send immediately. */ } };
   const resultStore=createResultStore(storage,isPending);
@@ -106,7 +108,7 @@ export function createRankingController(storage: StorageLike, api: RankingApi = 
   deferred=createDeferredStarts(storage,api,enqueue,notify);
   return {
     state,
-    begin(value:string):NamedRun|null {const name=validateName(value);save(config.nameKey,name);if(!name){guests.record();return null}return deferred!.begin(name)},
+    begin(value:string):NamedRun|null {const name=validateName(value);save(config.nameKey,name);if(!name){recordGuest();return null}return deferred!.begin(name)},
     finishRun(run:NamedRun|null,score:number,resultType:PendingResult['resultType'],lostBalls:number):void {deferred!.finish(run,score,resultType,lostBalls)},
     clearResult(): void { if (pending.length === 0) { status = 'idle'; notify(); } },
     name(): string { const name = read(config.nameKey); try { return typeof name === 'string' ? validateName(name) : ''; } catch { return ''; } },
@@ -115,7 +117,7 @@ export function createRankingController(storage: StorageLike, api: RankingApi = 
     abandonStart():void { pendingStart=null;save(config.startKey,null); },
     async start(value: string): Promise<Play | null> {
       const displayName = validateName(value); save(config.nameKey, displayName);
-      if (!displayName) { guests.record(); return null; }
+      if (!displayName) { recordGuest(); return null; }
       if (!pendingStart || pendingStart.displayName !== displayName) pendingStart = { startId: crypto.randomUUID(), displayName };
       save(config.startKey, pendingStart);
       const request = pendingStart;

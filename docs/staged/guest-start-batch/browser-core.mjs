@@ -76,5 +76,13 @@ export function createTakkeuBatchCandidate({store,send,uuid,now=Date.now,interva
       return {accepted:st.ack,total:st.total,terminal:st.terminal};
     });
   }
-  return {record,flush};
+  async function nextWake() {
+    if (!sendEnabled) return null;
+    return store.write(async tx => {
+      const st = await tx.state();
+      if (!st || st.terminal || st.ack >= st.total || st.due === null) return null;
+      return Math.max(st.due, st.lease?.until ?? 0);
+    });
+  }
+  return {record,flush,nextWake};
 }
