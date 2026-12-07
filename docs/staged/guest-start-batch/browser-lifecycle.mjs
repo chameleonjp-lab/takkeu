@@ -1,7 +1,7 @@
 // The legacy and named routes stay independent. This bridge is not enabled by
 // the game until the candidate receiver, cutover and compatibility checks pass.
 export function createTakkeuBatchLifecycle({candidate, uuid, win, doc,
-  now = Date.now, setTimer = setTimeout, cancelTimer = clearTimeout,
+  journal, now = Date.now, setTimer = setTimeout, cancelTimer = clearTimeout,
   storageRetryMs = 60000, onError = () => {}}) {
   const memory = new Map();
   let disposed = false, timer = null, run = null, requested = false, early = false;
@@ -16,10 +16,15 @@ export function createTakkeuBatchLifecycle({candidate, uuid, win, doc,
   }
   async function drain() {
     let storageError = false;
+    try {
+      for (const [id, startedAt] of journal?.list() ?? []) if (!memory.has(id)) memory.set(id, startedAt);
+    } catch (error) { onError(error); }
     for (const [id, startedAt] of memory) {
       try {
-        await candidate.record(id, startedAt);
+        const recorded = await candidate.record(id, startedAt);
+        if (!recorded && !await candidate.isRecorded(id)) continue;
         memory.delete(id);
+        try { journal?.ack(id, startedAt); } catch (error) { onError(error); }
       } catch (error) {
         storageError = true;
         onError(error);
@@ -63,7 +68,13 @@ export function createTakkeuBatchLifecycle({candidate, uuid, win, doc,
   void wake();
   return {
     // Identity and time are allocated synchronously at actual play start.
-    record() { if (!disposed) { memory.set(uuid(), now()); return wake(); } return Promise.resolve(); },
+    record() {
+      if (disposed) return Promise.resolve();
+      const id=uuid(), startedAt=now();
+      memory.set(id, startedAt);
+      try { journal?.save(id, startedAt); } catch (error) { onError(error); }
+      return wake();
+    },
     wake,
     dispose() {
       disposed = true; cancel();
@@ -71,6 +82,32 @@ export function createTakkeuBatchLifecycle({candidate, uuid, win, doc,
       win.removeEventListener('pageshow', resume);
       win.removeEventListener('online', resume);
       doc.removeEventListener('visibilitychange', visibility);
+    },
+  };
+}
+
+const uuid4=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+/** Separate per-ID keys avoid replacing another tab's uncommitted starts. */
+export function createTakkeuStartJournal(storage, prefix='takkeu.batch-start-journal.v1.') {
+  const encode = (id,startedAt) => JSON.stringify({id,startedAt});
+  return {
+    save(id, startedAt) { storage.setItem(prefix+id,encode(id,startedAt)); },
+    list() {
+      const rows=[];
+      const keys=Array.from({length:storage.length},(_,i)=>storage.key(i));
+      for (const key of keys) {
+        if (!key?.startsWith(prefix)) continue;
+        let entry;
+        try { entry=JSON.parse(storage.getItem(key)); } catch { continue; }
+        if (entry && uuid4.test(entry.id) && key===prefix+entry.id
+                    && Number.isSafeInteger(entry.startedAt) && entry.startedAt>=0
+                    && entry.startedAt<=8640000000000000) rows.push([entry.id,entry.startedAt]);
+      }
+      return rows;
+    },
+    ack(id, startedAt) {
+      const key=prefix+id;
+      if (storage.getItem(key)===encode(id,startedAt)) storage.removeItem(key);
     },
   };
 }

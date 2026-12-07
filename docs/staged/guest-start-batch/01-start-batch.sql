@@ -50,6 +50,7 @@ declare
  added integer := 0;
  v_day date := (statement_timestamp() at time zone 'Asia/Tokyo')::date;
  edge timestamptz;
+ future_day date;
  policy private.takkeu_guest_batch_policy%rowtype;
 begin
  if p_producer is null or p_from is null or p_from<0 or p_from>1000000000000
@@ -58,7 +59,7 @@ begin
     or array_lower(p_ids,1) is distinct from 1 or array_lower(p_days,1) is distinct from 1
     or p_version is null or trim(p_version)<>p_version or length(p_version) not between 1 and 80
     or exists(select 1 from unnest(p_ids,p_days) as q(id,day)
-      where id is null or day is null or not isfinite(day) or day>v_day)
+      where id is null or day is null or not isfinite(day))
     or (select count(distinct id) from unnest(p_ids) as u(id))<>n then
   return jsonb_build_object('status','invalid');
  end if;
@@ -80,6 +81,16 @@ begin
   return jsonb_build_object('status','ok','accepted',pos,'added',0);
  end if;
  first_idx := (pos-p_from+1)::integer;
+ -- A valid calendar date that is early according to the server is not
+ -- terminal. Preserve the UUID/day and let the client try again.
+ select max(d) into future_day from unnest(p_days[first_idx:n]) as t(d);
+ if future_day>v_day then
+  if future_day>v_day+1 then
+   return jsonb_build_object('status','retry_clock_skew','retry_after_seconds',480);
+  end if;
+  return jsonb_build_object('status','retry_day_pending','retry_after_seconds',
+    least(480,greatest(1,ceil(extract(epoch from (((v_day+1)::timestamp at time zone 'Asia/Tokyo')-statement_timestamp())))))::integer);
+ end if;
  for k in first_idx..n loop
   if not pg_try_advisory_xact_lock(hashtextextended(p_ids[k]::text,0::bigint)) then
     return jsonb_build_object('status','retry_busy','accepted',pos);

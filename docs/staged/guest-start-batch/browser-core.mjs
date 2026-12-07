@@ -9,7 +9,7 @@ export function createTakkeuBatchCandidate({store,send,uuid,now=Date.now,interva
   // can be drained separately after stopping new allocation.
   async function record(id, startedAt) {
     if(!enabled)return false;
-    if(!idre.test(id)||!Number.isSafeInteger(startedAt)||startedAt<0)throw TypeError('invalid play identity');
+    if(!idre.test(id)||!Number.isSafeInteger(startedAt)||startedAt<0||startedAt>8640000000000000)throw TypeError('invalid play identity');
     const day=fmt.format(startedAt);
     return store.write(async tx=>{
       if(await tx.marked(id))return false;
@@ -69,6 +69,10 @@ export function createTakkeuBatchCandidate({store,send,uuid,now=Date.now,interva
         const retryWait=Number.isSafeInteger(hinted)&&hinted>=1&&hinted<=480?hinted*1000:interval*Math.min(8,2**st.attempts);
         const backlog=req.queuedAtClaim>max;
         st.due=st.ack===st.total?null:st.blocked?now():now()+(partial?retryWait:backlog?1000:interval);
+      }else if(['retry_day_pending','retry_clock_skew'].includes(reply?.status)){
+        const seconds=reply.retry_after_seconds;
+        st.attempts++;
+        st.due=now()+(Number.isInteger(seconds)&&seconds>=1&&seconds<=480?seconds*1000:interval*Math.min(8,2**st.attempts));
       }else{
         st.attempts++;st.due=now()+interval*Math.min(8,2**st.attempts);
       }
@@ -84,5 +88,6 @@ export function createTakkeuBatchCandidate({store,send,uuid,now=Date.now,interva
       return Math.max(st.due, st.lease?.until ?? 0);
     });
   }
-  return {record,flush,nextWake};
+  const isRecorded = id => store.write(async tx => Boolean(await tx.marked(id)));
+  return {record,flush,nextWake,isRecorded};
 }
