@@ -70,7 +70,9 @@ export function createTakkeuBatchCandidate({store,send,uuid,now=Date.now,interva
         const retryWait=Number.isSafeInteger(hinted)&&hinted>=1&&hinted<=480?hinted*1000:interval*Math.min(8,2**st.attempts);
         const backlog=req.queuedAtClaim>max;
         const settledAt=now();
-        const wait=st.blocked?0:partial?retryWait:backlog?1000:interval;
+        // The blocked receipt can be isolated immediately only after its entire valid prefix was accepted.
+        const readyToIsolate=st.blocked?.n===st.ack+1&&!partial;
+        const wait=readyToIsolate?0:partial?retryWait:backlog?1000:interval;
         // A close may expedite an idle queue, not skip a confirmed packet's spacing.
         st.holdUntil=settledAt+wait;
         st.due=st.ack===st.total?null:st.holdUntil;

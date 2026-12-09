@@ -69,3 +69,22 @@ test('a start during sending is not counted as pre-existing backlog',async()=>{
  at(61000);await b.flush({early:true});
  assert.deepEqual(calls[1].ids,[next]);
 });
+
+test('a blocked later receipt cannot bypass a rate limit on the valid prefix', async()=>{
+ const reply=[
+   {status:'invalid',accepted:0,sequence:3},
+   {status:'retry_limit',accepted:1,retry_after_seconds:90},
+   {status:'ok',accepted:2},
+   {status:'rejected',accepted:3,sequence:3}
+ ];
+ const {a,b,at,calls}=fixture(reply);
+ for(let i=0;i<4;i++) await a.record(randomUUID(),base);
+ await a.flush({early:true});
+ await b.flush({early:true});
+ at(89999);assert.equal(await a.flush({early:true}),null);
+ at(90000);await a.flush({early:true});
+ await b.flush({early:true});
+ assert.deepEqual(calls.map(p=>[p.from,p.ids.length]),[[0,4],[0,2],[1,1],[2,1]]);
+ at(90999);assert.equal(await a.flush({early:true}),null);
+ at(91000);assert.equal((await b.flush({early:true})).accepted,4);
+});
