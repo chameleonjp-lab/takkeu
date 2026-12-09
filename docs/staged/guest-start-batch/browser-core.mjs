@@ -2,7 +2,7 @@
 const maxPacket=12, minute=60000, leaseMs=30000;
 const idre=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const fmt=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'});
-const initial=()=>({producer:null,ack:0,total:0,due:null,attempts:0,lease:null,terminal:null,blocked:null,rejected:[]});
+const initial=()=>({producer:null,ack:0,total:0,due:null,attempts:0,holdUntil:null,lease:null,terminal:null,blocked:null,rejected:[]});
 /** Core with an injected transactional durable store and a mockable receiver. */
 export function createTakkeuBatchCandidate({store,send,uuid,now=Date.now,interval=minute,enabled=false,sendEnabled=enabled}) {
   // Never create new records unless explicitly enabled. Existing records
@@ -27,7 +27,7 @@ export function createTakkeuBatchCandidate({store,send,uuid,now=Date.now,interva
     return store.write(async tx=>{
       const st=await tx.state(), t=now();
       if(!st||st.terminal||st.ack>=st.total||st.due===null||
-           (!(early&&!st.attempts)&&st.due>t)||(st.lease?.until>t))return null;
+           (!(early&&!st.attempts)&&st.due>t)||(st.holdUntil!=null&&st.holdUntil>t)||(st.lease?.until>t))return null;
       const normalMax=Math.min(st.total,st.ack+maxPacket);
       const until=st.blocked?.n===st.ack+1?st.blocked.n:
         st.blocked?.n>st.ack+1?Math.min(normalMax,st.blocked.n-1):normalMax;
@@ -64,11 +64,16 @@ export function createTakkeuBatchCandidate({store,send,uuid,now=Date.now,interva
           st.rejected=[...(st.rejected??[]),rejected];st.blocked=null;
         }
         const partial=st.ack<max;
-        st.attempts=partial?st.attempts+1:0;
+        const advanced=st.ack>req.from;
+        st.attempts=advanced?0:st.attempts+1;
         const hinted=reply.retry_after_seconds;
         const retryWait=Number.isSafeInteger(hinted)&&hinted>=1&&hinted<=480?hinted*1000:interval*Math.min(8,2**st.attempts);
         const backlog=req.queuedAtClaim>max;
-        st.due=st.ack===st.total?null:st.blocked?now():now()+(partial?retryWait:backlog?1000:interval);
+        const settledAt=now();
+        const wait=st.blocked?0:partial?retryWait:backlog?1000:interval;
+        // A close may expedite an idle queue, not skip a confirmed packet's spacing.
+        st.holdUntil=settledAt+wait;
+        st.due=st.ack===st.total?null:st.holdUntil;
       }else if(['retry_day_pending','retry_clock_skew'].includes(reply?.status)){
         const seconds=reply.retry_after_seconds;
         st.attempts++;
@@ -85,7 +90,7 @@ export function createTakkeuBatchCandidate({store,send,uuid,now=Date.now,interva
     return store.write(async tx => {
       const st = await tx.state();
       if (!st || st.terminal || st.ack >= st.total || st.due === null) return null;
-      return Math.max(st.due, st.lease?.until ?? 0);
+      return Math.max(st.due, st.holdUntil ?? 0, st.lease?.until ?? 0);
     });
   }
   const isRecorded = id => store.write(async tx => Boolean(await tx.marked(id)));
