@@ -55,3 +55,24 @@ test('PR 41 outage is a failed check before the live probe, never an accepted re
   assert.match(readFileSync(summary,'utf8'),/No production request was made/);
   assert.doesNotMatch(hold.run,/curl|wget|fetch|node /);
 });
+
+test('offline workflow keeps existing verification and splits only WebKit interaction',()=>{
+  const workflow=parse(readFileSync('.github/workflows/ci.yml','utf8'));
+  const browser=workflow.jobs.browser, matrix=browser.strategy.matrix;
+  assert.equal(browser['timeout-minutes'],20);
+  assert.deepEqual(matrix.project,['chromium','webkit']);
+  assert.deepEqual(matrix.suite,['interaction','load']);
+  assert.deepEqual(matrix.exclude,[{project:'webkit',suite:'interaction'}]);
+  assert.deepEqual(matrix.include.map(row=>[row.project,row.suite,row.shard,row.shard_id]),[
+    ['webkit','interaction','1/2','-part-1'],['webkit','interaction','2/2','-part-2'],
+  ]);
+  assert.deepEqual(workflow.jobs.verify.needs,['core','browser']);
+  const staged=workflow.jobs['staged-batch'];
+  assert.match(staged.if,/github.event_name == 'pull_request'.*number == 41$/);
+  const run=staged.steps.at(-1).run;
+  assert.match(run,/set -euo pipefail/);
+  assert.match(run,/verify-browser-journal-reopen/);
+  assert.match(run,/verify-browser-lifecycle/);
+  assert.match(run,/verify-browser-transport/);
+  assert.doesNotMatch(run,/https?:|supabase|check-database-rest|deploy-pages/i);
+});
