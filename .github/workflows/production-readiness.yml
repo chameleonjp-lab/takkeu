@@ -8,6 +8,15 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
+      # Temporary outage hold for staging PR #41 only. It must stay red:
+      # skipping a job could count as success without a production contract.
+      - name: Block staging PR 41 until confirmed Supabase recovery
+        if: github.repository == 'chameleonjp-lab/takkeu' && github.event.pull_request.number == 41
+        run: |
+          printf '%s\n' '## Production contract: DEFERRED' \
+            'No production request was made. Do not merge or publish PR #41.' >> "$GITHUB_STEP_SUMMARY"
+          echo '::error::Production contract deferred; remove the hold only after confirmed recovery.'
+          exit 1
       - uses: actions/checkout@v5
         with:
           persist-credentials: false

@@ -2,6 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { parse } from 'yaml';
 import { prepareMigrationSql } from '../../scripts/release/prepare-production.mjs';
 import { prepareInspectorSql } from '../../scripts/release/prepare-rest-inspector.mjs';
@@ -35,4 +39,19 @@ test('dedicated PR readiness requires live public GET/HEAD proof and preserves o
   assert.doesNotMatch(source,/secrets\.|TAKKEU_RELEASE_PG|PGPASSWORD|pages: write|id-token: write/);
   const ci=readFileSync('.github/workflows/ci.yml','utf8');
   assert.doesNotMatch(ci,/pages: write|id-token: write|check-database/);
+});
+
+
+test('PR 41 outage is a failed check before the live probe, never an accepted release proof',()=>{
+  const workflow=parse(readFileSync('.github/workflows/production-readiness.yml','utf8'));
+  const gate=workflow.jobs['production-contract'], hold=gate.steps[0];
+  assert.equal(hold.if,"github.repository == 'chameleonjp-lab/takkeu' && github.event.pull_request.number == 41");
+  assert.match(hold.name,/Block staging PR 41/);
+  assert.equal(gate.steps.find(step=>step.run?.includes('check-database-rest.mjs')).if,undefined);
+  const summary=join(mkdtempSync(join(tmpdir(),'takkeu-readiness-hold-')),'summary.md');
+  const result=spawnSync('bash',['-c',hold.run],{encoding:'utf8',env:{GITHUB_STEP_SUMMARY:summary}});
+  assert.equal(result.status,1);
+  assert.match(result.stdout,/Production contract deferred/);
+  assert.match(readFileSync(summary,'utf8'),/No production request was made/);
+  assert.doesNotMatch(hold.run,/curl|wget|fetch|node /);
 });
