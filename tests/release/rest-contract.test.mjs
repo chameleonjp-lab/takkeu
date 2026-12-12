@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { fingerprintContract, pgJsonbText, checkDatabaseRest } from '../../scripts/release/rest-contract.mjs';
 import { digest } from '../../scripts/release/guards.mjs';
 import { inspectorMetadata, prepareInspectorSql, inspectorMigrationFile } from '../../scripts/release/prepare-rest-inspector.mjs';
-import { currentDatabaseContract } from '../../scripts/release/current-database-contract.mjs';
+import { currentDatabaseContract, rankingDatabaseContract } from '../../scripts/release/current-database-contract.mjs';
 const contract=currentDatabaseContract();
 const nonce='40bf07e9-f27f-4717-b336-39ff1965241c';
 const now=Date.now();
@@ -64,7 +64,7 @@ test('each pre-migration body, unknown change and privilege change still blocks 
     ['readonly_routines','public','get_first_try_ranking'],
     ['readonly_routines','public','get_game_play_stats']
   ]);
-  const restored=structuredClone(contract);
+  const restored=rankingDatabaseContract();
   for(const {group,schema,name,args,before,after} of changes){
     const find=c=>c[group].find(r=>r.schema===schema && r.name===name && r.args===args);
     assert.equal(find(restored).body,after);
@@ -81,4 +81,26 @@ test('each pre-migration body, unknown change and privilege change still blocks 
   const stale=valid();
   stale.fingerprints=fingerprintContract(original);
   await assert.rejects(checkDatabaseRest({fetcher:transport(stale),nonce,now}),/DB contract mismatch: functions/);
+});
+
+test('only the two upstream watcher bodies change, and old bodies or settings block release',async()=>{
+  const previous=rankingDatabaseContract();
+  const restored=structuredClone(contract);
+  const changed=[];
+  for(const [index,trigger] of restored.event_triggers.entries()){
+    const before=previous.event_triggers[index];
+    if(trigger.body===before.body)continue;
+    changed.push(trigger.name);
+    for(const mutate of [r=>r.body=before.body,r=>r.body='f'.repeat(64),r=>r.config=null,
+      r=>r.owner='other',r=>r.definer=true,r=>r.enabled='D']){
+      const drift=structuredClone(contract);
+      mutate(drift.event_triggers[index]);
+      const body=valid();
+      body.fingerprints=fingerprintContract(drift);
+      await assert.rejects(checkDatabaseRest({fetcher:transport(body),nonce,now}),/DB contract mismatch: event_triggers/);
+    }
+    trigger.body=before.body;
+  }
+  assert.deepEqual(changed,['pgrst_ddl_watch','pgrst_drop_watch']);
+  assert.deepEqual(restored,previous);
 });

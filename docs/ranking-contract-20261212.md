@@ -23,3 +23,9 @@
 `npm run test:release-guards` で、変更前の定義、未知の本文、実行権限の変更を一つずつ拒否することを確認します。元の10月版の照合も残しています。実環境の確認には同じコミットの Production release readiness を使い、失敗・未実施のまま公開しません。
 
 今回の照合ではプレイヤーの行の取得、実際の得点送信、公開用の設定変更、#41 の試験機能の有効化を行っていません。
+
+## Supabase の通知処理2件の追加照合
+
+上記6件の照合後、構造変更を通知する event_triggers の差で検査が停止しました。7件のうち pgrst_ddl_watch と pgrst_drop_watch の本文だけが異なりました。[Supabase の公式変更ファイル](https://github.com/supabase/postgres/blob/f401c5198dbb5cf12188fe274af78d5ea40394ac/migrations/db/migrations/20260923021047_update_pgrst_watch_triggers.sql) から各関数の $$ で囲まれた部分を取り出し、前後の空白も含めて SHA-256 を計算し、本番の本文と照合しました。トリガーやルールの対象テーブルに基づいて再読込の通知対象を絞る更新です。
+
+所有者、関数の実行権限の扱い、検索先、対象イベント、有効状態は元の基準と同じです。通知処理7件を引き続き完全一致で検査します。上記 SQL は確認資料です。本番に適用する操作はありません。

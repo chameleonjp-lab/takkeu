@@ -15,7 +15,7 @@ export function octoberDatabaseContract() {
 }
 
 // Offline, versioned expectations only. Never derive the expected values from a live response.
-export function currentDatabaseContract() {
+export function rankingDatabaseContract() {
   const contract=octoberDatabaseContract();
   const {updates,statsBody}=JSON.parse(readFileSync('scripts/release/reviewed-ranking-20261212.json','utf8'));
   const seen=new Set();
@@ -28,6 +28,23 @@ export function currentDatabaseContract() {
       throw Error('Reviewed ranking precondition does not match');
     if(name==='get_game_play_stats' && digest(statsBody)!==after)throw Error('Statistics fixture mismatch');
     seen.add(matches[0]);
+    matches[0].body=after;
+  }
+  return contract;
+}
+
+// The two Supabase schema-cache notifications are separate from the game updates.
+// Pin only the upstream bodies, leaving the project-specific ownership and settings intact.
+export function currentDatabaseContract() {
+  const contract=rankingDatabaseContract();
+  const {updates}=JSON.parse(readFileSync('scripts/release/reviewed-watchers-20261212.json','utf8'));
+  if(updates.length!==2)throw Error('Expected two schema watcher updates');
+  for(const {name,event,before,after} of updates){
+    const matches=contract.event_triggers.filter(r=>r.name===name && r.event===event &&
+      r.function_schema==='extensions' && r.function_name===name && r.function_args==='' &&
+      r.owner==='supabase_admin' && r.function_owner==='supabase_admin' && r.definer===false);
+    if(matches.length!==1 || matches[0].body!==before || !/^[0-9a-f]{64}$/.test(after) || before===after)
+      throw Error('Schema watcher update precondition does not match');
     matches[0].body=after;
   }
   return contract;
