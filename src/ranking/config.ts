@@ -4,7 +4,8 @@ import manifest from '../../ranking-manifest.json';
 const entry = manifest.ranking_entries[0]!;
 export const RANKING_CONFIG = Object.freeze({
   gameSlug: entry.game_slug,
-  canonicalUrl: manifest.canonical_url,
+  canonicalUrl: globalThis.location?.origin === 'https://chameleonjp.com'
+    ? 'https://chameleonjp.com/takkeu/' : manifest.canonical_url,
   clientVersion: manifest.client_version,
   legacyClientVersion: 'takkeu-web-ranking-1',
   previousClearClientVersion: 'takkeu-web-clear-1',
