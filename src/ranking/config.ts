@@ -4,7 +4,8 @@ import manifest from '../../ranking-manifest.json';
 const entry = manifest.ranking_entries[0]!;
 export const RANKING_CONFIG = Object.freeze({
   gameSlug: entry.game_slug,
-  canonicalUrl: manifest.canonical_url,
+  canonicalUrl: globalThis.location?.origin === 'https://chameleonjp.com'
+    ? 'https://chameleonjp.com/takkeu/' : manifest.canonical_url,
   clientVersion: manifest.client_version,
   legacyClientVersion: 'takkeu-web-ranking-1',
   previousClearClientVersion: 'takkeu-web-clear-1',
@@ -31,7 +32,7 @@ export const RANKING_CONFIG = Object.freeze({
   minScore: entry.score_min,
   maxScore: entry.score_max,
   maxNameLength: manifest.player_name.max_length,
-  rankingUrl: `https://chameleonjp-lab.github.io/chameleonjp_lab/ranking.html?game=${encodeURIComponent(entry.game_slug)}`,
+  rankingUrl: (globalThis.location?.origin === "https://chameleonjp.com" ? `https://chameleonjp.com/chameleonjp_lab/ranking.html?game=${encodeURIComponent(entry.game_slug)}` : `https://chameleonjp-lab.github.io/chameleonjp_lab/ranking.html?game=${encodeURIComponent(entry.game_slug)}`),
   supabaseUrl: 'https://mlpnjgezrnhdxsxolyzj.supabase.co',
   publishableKey: "sb_publishable_drzcy0v97knU6FgjqSgBHw_0A9XPdFM",
 });
