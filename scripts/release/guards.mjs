@@ -3,6 +3,9 @@ import { isDeepStrictEqual } from 'node:util';
 
 export const PROJECT = 'mlpnjgezrnhdxsxolyzj';
 export const REPOSITORY = 'chameleonjp-lab/takkeu';
+export function isOfficialPagesUrl(url) {
+  return url==='https://chameleonjp-lab.github.io/takkeu/' || url==='https://chameleonjp.com/takkeu/';
+}
 export const digest = text => createHash('sha256').update(text.replaceAll('\r\n','\n')).digest('hex');
 export function assertDispatch(e) {
   if (e.event !== 'workflow_dispatch' || e.ref !== 'refs/heads/main' || e.repository !== REPOSITORY

@@ -23,6 +23,13 @@ test('every file, release SHA/base and 3500 client version are bound to manifest
       return new Response(files.get(u.pathname.replace('/takkeu/','')));
     };
     await verifyPublished(manifest,'https://chameleonjp-lab.github.io/takkeu/',{fetcher});
+    await verifyPublished(manifest,'https://chameleonjp.com/takkeu/',{fetcher:async(url,opts)=>{
+      assert.equal(new URL(url).origin,'https://chameleonjp.com');
+      return fetcher(url,opts);
+    }});
+    for(const url of ['http://chameleonjp.com/takkeu/','https://chameleonjp.com/takkeu/?x','https://chameleonjp.com/other/']){
+      await assert.rejects(verifyPublished(manifest,url,{fetcher}),/Published Pages URL mismatch/);
+    }
     await assert.rejects(verifyPublished(manifest,'https://elsewhere.invalid/',{fetcher}));
     await assert.rejects(verifyPublished(manifest,'https://chameleonjp-lab.github.io/takkeu/',{fetcher:async()=>new Response('old cache')}));
     await assert.rejects(verifyPublished(manifest,'https://chameleonjp-lab.github.io/takkeu/',{fetcher:async()=>new Response('',{status:404})}));
