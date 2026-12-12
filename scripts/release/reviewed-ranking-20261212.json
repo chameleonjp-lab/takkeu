@@ -1,0 +1,53 @@
+{
+  "updates": [
+    {
+      "group": "functions",
+      "schema": "public",
+      "name": "get_best_score_ranking",
+      "args": "p_game_slug text, p_limit integer",
+      "before": "f349cffa8123cd20c6fca5f1a0b1c1559d34125971dabd43627dab65ffb6fa89",
+      "after": "ed70ddc5cb22a8c13ad8c4dc61404540121afd5079cc5d228518e56a101d85ef"
+    },
+    {
+      "group": "functions",
+      "schema": "public",
+      "name": "get_takkeu_player_position_v1",
+      "args": "p_normalized_name text",
+      "before": "77f26db5ce28c40544cfa9a1c20563cba00b5490c6e906a283db8e191da668b9",
+      "after": "14a002de1b3c5ee963475350f42998b93879ecbc2e0966f4f4bada971cca9548"
+    },
+    {
+      "group": "functions",
+      "schema": "public",
+      "name": "submit_score_idempotent_v1",
+      "args": "p_play_id uuid, p_submission_id uuid, p_display_name text, p_game_slug text, p_score integer, p_client_version text",
+      "before": "108478db4cff4e89e1a2ef934344e2ca8b86b0cdbaadf8bb2d9bc0fc7ef694ab",
+      "after": "2249f13b5ee4cb2830eb8b1549889ec176dfa9135e0e5c36f5941e832c2256f5"
+    },
+    {
+      "group": "readonly_routines",
+      "schema": "private",
+      "name": "get_game_player_counts_v1",
+      "args": "p_game_slug text",
+      "before": "3c88d693d005ae3dc605fbb82dbb493d8d3ae9aaaa07941e248d941689536472",
+      "after": "2186ed8d83dac41a63b31182ddc8010da5141134ee6e34310508e383930292e0"
+    },
+    {
+      "group": "readonly_routines",
+      "schema": "public",
+      "name": "get_first_try_ranking",
+      "args": "p_game_slug text, p_limit integer",
+      "before": "77c74711fd4f3c4ff73d35837027ea69621ffea35c2f850bb9619f01c7ac4a85",
+      "after": "e0441e01ee8e803b3fc33d57f7cfa1c5f1bd84d82b83047733e3bfee7876a847"
+    },
+    {
+      "group": "readonly_routines",
+      "schema": "public",
+      "name": "get_game_play_stats",
+      "args": "p_game_slug text",
+      "before": "1cca46b6baab251b93f746db315f5a84cb36ae51a688d29047cc8a397a116d74",
+      "after": "560bc7a597229cc14e22db6d38409c08465e503dceb3c655fe2aebebb2efd5a2"
+    }
+  ],
+  "statsBody": "\n  with game as (\n    select pg_catalog.lower(pg_catalog.btrim(coalesce(p_game_slug, ''))) as slug\n  ), named as (\n    select coalesce(sum(pc.play_count), 0)::bigint as total, count(*)::bigint as players\n    from private.get_game_player_counts_v1(p_game_slug) as pc\n  )\n  select coalesce(\n    (select m.legacy_play_count + coalesce(c.accepted_count, 0)\n     from private.lab_counted_start_modes_v1 m\n     left join private.lab_counted_start_totals_v1 c using (game_slug)\n     where m.game_slug = game.slug),\n    named.total + case game.slug\n      when 'takkeu' then (select count(*) from private.takkeu_guest_plays_v1)\n      when 'iroate' then (select count(*) from private.iroate_guest_plays_v1)\n      when 'ironarabe' then (select count(*) from private.ironarabe_guest_plays_v1)\n      else 0::bigint end), named.players\n  from game cross join named;\n"
+}

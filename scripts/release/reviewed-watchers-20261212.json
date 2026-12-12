@@ -1,0 +1,17 @@
+{
+  "source": "https://github.com/supabase/postgres/blob/f401c5198dbb5cf12188fe274af78d5ea40394ac/migrations/db/migrations/20260923021047_update_pgrst_watch_triggers.sql",
+  "updates": [
+    {
+      "name": "pgrst_ddl_watch",
+      "event": "ddl_command_end",
+      "before": "de987df746eb39647098459e7993bd8595e592969b0cd647828a3d13d37cffe0",
+      "after": "0d19428db507118f0e3a9451ba8aa9a7d2d7ded28c79ada5e830fa7d80ba022b"
+    },
+    {
+      "name": "pgrst_drop_watch",
+      "event": "sql_drop",
+      "before": "791b41f0632fc86e0fc86a303ec0fd710c4e2ecf947a23422dae2b7a2c122f1d",
+      "after": "57b57541248ebbe7a864d0dc51336da0426bb6b2beea92b010e6d0edb7847f8b"
+    }
+  ]
+}
