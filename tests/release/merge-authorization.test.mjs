@@ -42,3 +42,13 @@ test('ambiguous or unbounded associated PR results refuse deployment',async()=>{
     await assert.rejects(authorizeMergeRelease(fixture({[`/commits/${sha}/pulls?per_page=100`]:candidates})));
   }
 });
+
+test('allow inherited official Pages URL without relaxing HTTPS, deployment source or domain checks',async()=>{
+  const pages={html_url:'https://chameleonjp.com/takkeu/',build_type:'workflow',https_enforced:true,cname:null};
+  assert.equal((await authorizeMergeRelease(fixture({'/pages':pages}))).main_sha,sha);
+  for(const changes of [{https_enforced:false},{build_type:'legacy'},{cname:'other.invalid'},
+    {html_url:'http://chameleonjp.com/takkeu/'},{html_url:'https://chameleonjp.com/other/'},
+    {html_url:'https://chameleonjp.com.example.org/takkeu/'}]){
+    await assert.rejects(authorizeMergeRelease(fixture({'/pages':{...pages,...changes}})),/Pages target/);
+  }
+});

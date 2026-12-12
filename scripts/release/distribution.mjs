@@ -1,3 +1,4 @@
+import { isOfficialPagesUrl } from './guards.mjs';
 import { readFileSync, readdirSync, lstatSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -47,7 +48,7 @@ export function verifyTar(tar,manifest) {
 }
 export async function verifyPublished(manifest,url,{fetcher=fetch}={}) {
   validManifest(manifest);
-  if(url!=='https://chameleonjp-lab.github.io/takkeu/')throw Error('Published Pages URL mismatch');
+  if(!isOfficialPagesUrl(url))throw Error('Published Pages URL mismatch');
   for(const [path,expected] of Object.entries(manifest.files)) {
     const target=new URL(path,url);target.searchParams.set('release',manifest.commit);target.searchParams.set('probe',randomUUID());
     const response=await fetcher(target.href,{method:'GET',redirect:'error',headers:{'Cache-Control':'no-cache'},signal:AbortSignal.timeout(15000)});

@@ -1,4 +1,4 @@
-import { REPOSITORY, verifyGithub } from './guards.mjs';
+import { REPOSITORY, verifyGithub, isOfficialPagesUrl } from './guards.mjs';
 export const REPOSITORY_ID=1429598143;
 const OWNER_ID=283055705,OWNER='chameleonjp-lab';
 const sameRepo=r=>r?.id===REPOSITORY_ID&&r.full_name===REPOSITORY;
@@ -52,7 +52,7 @@ export async function authorizeMergeRelease({expected,event,context,get}) {
 }
 export async function verifyPagesEnvironment(get) {
   const pages=await get('/pages');
-  requireThat(pages?.html_url==='https://chameleonjp-lab.github.io/takkeu/'&&pages.build_type==='workflow'
+  requireThat(isOfficialPagesUrl(pages?.html_url)&&pages.build_type==='workflow'
     &&pages.https_enforced===true&&pages.cname===null,'Pages target/settings changed');
   const environment=await get('/environments/github-pages');
   requireThat(Array.isArray(environment?.protection_rules)&&environment.protection_rules.length===1
