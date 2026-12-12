@@ -2,10 +2,6 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { spawnSync } from 'node:child_process';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { parse } from 'yaml';
 import { prepareMigrationSql } from '../../scripts/release/prepare-production.mjs';
 import { prepareInspectorSql } from '../../scripts/release/prepare-rest-inspector.mjs';
@@ -42,18 +38,15 @@ test('dedicated PR readiness requires live public GET/HEAD proof and preserves o
 });
 
 
-test('PR 41 outage is a failed check before the live probe, never an accepted release proof',()=>{
+test('restored read-only readiness cannot skip the contract or deploy',()=>{
   const workflow=parse(readFileSync('.github/workflows/production-readiness.yml','utf8'));
-  const gate=workflow.jobs['production-contract'], hold=gate.steps[0];
-  assert.equal(hold.if,"github.repository == 'chameleonjp-lab/takkeu' && github.event.pull_request.number == 41");
-  assert.match(hold.name,/Block staging PR 41/);
-  assert.equal(gate.steps.find(step=>step.run?.includes('check-database-rest.mjs')).if,undefined);
-  const summary=join(mkdtempSync(join(tmpdir(),'takkeu-readiness-hold-')),'summary.md');
-  const result=spawnSync('bash',['-c',hold.run],{encoding:'utf8',env:{GITHUB_STEP_SUMMARY:summary}});
-  assert.equal(result.status,1);
-  assert.match(result.stdout,/Production contract deferred/);
-  assert.match(readFileSync(summary,'utf8'),/No production request was made/);
-  assert.doesNotMatch(hold.run,/curl|wget|fetch|node /);
+  const steps=workflow.jobs['production-contract'].steps;
+  const [probe]=steps.filter(step=>step.run?.includes('check-database-rest.mjs'));
+  assert.ok(probe);assert.equal(probe.if,undefined);
+  assert.equal(steps.filter(step=>step.run?.includes('check-database-rest.mjs')).length,1);
+  assert.doesNotMatch(probe.run,/\b(?:curl|wget|psql|wrangler)\b|\|\|\s*true|exit\s+0/);
+  assert.ok(steps.every(step=>!step.run||step===probe));
+  assert.doesNotMatch(JSON.stringify(workflow),/deploy-pages|write:|supabase db push|workflow_dispatch/i);
 });
 
 test('offline workflow keeps existing verification and splits only WebKit interaction',()=>{
