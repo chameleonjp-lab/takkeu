@@ -36,3 +36,36 @@ test('dedicated PR readiness requires live public GET/HEAD proof and preserves o
   const ci=readFileSync('.github/workflows/ci.yml','utf8');
   assert.doesNotMatch(ci,/pages: write|id-token: write|check-database/);
 });
+
+
+test('restored read-only readiness cannot skip the contract or deploy',()=>{
+  const workflow=parse(readFileSync('.github/workflows/production-readiness.yml','utf8'));
+  const steps=workflow.jobs['production-contract'].steps;
+  const [probe]=steps.filter(step=>step.run?.includes('check-database-rest.mjs'));
+  assert.ok(probe);assert.equal(probe.if,undefined);
+  assert.equal(steps.filter(step=>step.run?.includes('check-database-rest.mjs')).length,1);
+  assert.doesNotMatch(probe.run,/\b(?:curl|wget|psql|wrangler)\b|\|\|\s*true|exit\s+0/);
+  assert.ok(steps.every(step=>!step.run||step===probe));
+  assert.doesNotMatch(JSON.stringify(workflow),/deploy-pages|write:|supabase db push|workflow_dispatch/i);
+});
+
+test('offline workflow keeps existing verification and splits only WebKit interaction',()=>{
+  const workflow=parse(readFileSync('.github/workflows/ci.yml','utf8'));
+  const browser=workflow.jobs.browser, matrix=browser.strategy.matrix;
+  assert.equal(browser['timeout-minutes'],20);
+  assert.deepEqual(matrix.project,['chromium','webkit']);
+  assert.deepEqual(matrix.suite,['interaction','load']);
+  assert.deepEqual(matrix.exclude,[{project:'webkit',suite:'interaction'}]);
+  assert.deepEqual(matrix.include.map(row=>[row.project,row.suite,row.shard,row.shard_id]),[
+    ['webkit','interaction','1/2','-part-1'],['webkit','interaction','2/2','-part-2'],
+  ]);
+  assert.deepEqual(workflow.jobs.verify.needs,['core','browser']);
+  const staged=workflow.jobs['staged-batch'];
+  assert.match(staged.if,/github.event_name == 'pull_request'.*number == 41$/);
+  const run=staged.steps.at(-1).run;
+  assert.match(run,/set -euo pipefail/);
+  assert.match(run,/verify-browser-journal-reopen/);
+  assert.match(run,/verify-browser-lifecycle/);
+  assert.match(run,/verify-browser-transport/);
+  assert.doesNotMatch(run,/https?:|supabase|check-database-rest|deploy-pages/i);
+});

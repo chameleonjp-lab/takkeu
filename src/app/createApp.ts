@@ -19,6 +19,7 @@ import { bindLifecycle } from './lifecycle';
 import { createRankingClient } from '../ranking/client';
 import type { Play, RankingApi } from '../ranking/client';
 import { createRankingController, validateName } from '../ranking/controller';
+import type { GuestStartRoute } from '../ranking/controller';
 import { createResultPosition } from '../ranking/resultPosition';
 import { createResultHall } from '../ranking/resultHall';
 import { createFinishPresentation } from './finishPresentation';
@@ -27,7 +28,7 @@ import type { InputMapping } from '../input/mapping';
 import { createLoadingScreen } from '../ui/loading';
 import { createLoadingProgress,nextPaint,waitForPreparation } from './loadingProgress';
 
-type AppServices = { createSession: typeof createSession; createView: typeof createView; createAudio: typeof createAudio; storage: StorageLike; rankingApi: RankingApi };
+type AppServices = { createSession: typeof createSession; createView: typeof createView; createAudio: typeof createAudio; storage: StorageLike; rankingApi: RankingApi; guestStartRoute: GuestStartRoute & { dispose(): void } };
 export function createApp(root: HTMLElement, services: Partial<AppServices> = {}) {
   const config = DEFAULT_CONFIG;
   const storage = services.storage ?? {
@@ -90,7 +91,7 @@ export function createApp(root: HTMLElement, services: Partial<AppServices> = {}
     screens.setRankingState({...state,...(resultStorageFailed?{storageFailed:true}:{})});
     const recorded = state.pendingCount < observedPending; observedPending = state.pendingCount;
     if ((state.status === 'submitted' || recorded) && session.snapshot().phase === 'gameover') void refreshLeaderboard();
-  }, event => { if (!disposed) { bindResultPlay();void resultPosition.submission(event); resultHall.submission(event); } });
+  }, event => { if (!disposed) { bindResultPlay();void resultPosition.submission(event); resultHall.submission(event); } }, services.guestStartRoute);
   const resultPosition = createResultPosition(rankingApi, state => { if (!disposed) screens.setResultPosition(state); });
   const resultHall = createResultHall(state => { if (!disposed) screens.setResultHall(state); });
   function bindResultPlay():void{
@@ -406,6 +407,7 @@ export function createApp(root: HTMLElement, services: Partial<AppServices> = {}
       rememberBest(); persist(); disposed = true; unlockAttempt++;
       unsubscribeLanguage();
       if(starting)ranking.abandonStart();pendingStart?.abort();pendingStart=null;loadingScreen.dispose();
+      services.guestStartRoute?.dispose();
       resultPosition.dispose();
       cancelAnimationFrame(frameId); swipe.dispose(); unbindLifecycle();
       for(const event of pointerEvents)root.ownerDocument.removeEventListener(event,refreshInputLayout,true);

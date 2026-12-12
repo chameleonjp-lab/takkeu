@@ -88,7 +88,7 @@ jobs:
             playwright-report/
 
   browser:
-    name: Browser (${{ matrix.project }}, ${{ matrix.suite }})
+    name: Browser (${{ matrix.project }}, ${{ matrix.suite }}${{ matrix.shard_id }})
     needs: core
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -97,6 +97,18 @@ jobs:
       matrix:
         project: [chromium, webkit]
         suite: [interaction, load]
+        exclude:
+          - project: webkit
+            suite: interaction
+        include:
+          - project: webkit
+            suite: interaction
+            shard: '1/2'
+            shard_id: '-part-1'
+          - project: webkit
+            suite: interaction
+            shard: '2/2'
+            shard_id: '-part-2'
     steps:
       - uses: actions/checkout@v5
         with:
@@ -122,6 +134,8 @@ jobs:
           npm ci 2>&1 | tee artifacts/install.log
           npx playwright install --with-deps ${{ matrix.project }} 2>&1 | tee artifacts/browsers.log
       - name: Browser tests
+        env:
+          PLAYWRIGHT_SHARD: ${{ matrix.shard }}
         run: |
           set -o pipefail
           takkeu_load_pattern='開始から実際|450の30球|555の30球'
@@ -129,7 +143,9 @@ jobs:
           if [ '${{ matrix.suite }}' = 'load' ]; then
             npm run test:browser -- --project=${{ matrix.project }} --grep "$takkeu_load_pattern" 2>&1 | tee artifacts/browser.log
           else
-            npm run test:browser -- --project=${{ matrix.project }} --grep-invert "$takkeu_load_pattern" 2>&1 | tee artifacts/browser.log
+            shard_args=()
+            if [ -n "$PLAYWRIGHT_SHARD" ]; then shard_args+=("--shard=$PLAYWRIGHT_SHARD"); fi
+            npm run test:browser -- --project=${{ matrix.project }} --grep-invert "$takkeu_load_pattern" "${shard_args[@]}" 2>&1 | tee artifacts/browser.log
           fi
       - name: Record revision
         if: always()
@@ -140,12 +156,43 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: verification-browser-${{ matrix.project }}-${{ matrix.suite }}-${{ github.sha }}
+          name: verification-browser-${{ matrix.project }}-${{ matrix.suite }}${{ matrix.shard_id }}-${{ github.sha }}
           retention-days: 30
           path: |
             artifacts/
             test-results/
             playwright-report/
+
+  staged-batch:
+    name: Staged batch (loopback only)
+    if: github.repository == 'chameleonjp-lab/takkeu' && github.event_name == 'pull_request' && github.event.pull_request.number == 41
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /package.json
+            /package-lock.json
+            /.node-version
+            /docs/staged/guest-start-batch/
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npx playwright install --with-deps chromium
+      - name: Run batch staging regression against loopback and disposable PGlite
+        run: |
+          set -euo pipefail
+          stage=docs/staged/guest-start-batch
+          node --test "$stage/browser-transport.test.mjs" "$stage/verify-pacing.test.mjs"
+          node "$stage/verify-midnight.mjs"
+          node "$stage/verify-browser-journal-reopen.mjs"
+          node "$stage/verify-browser-lifecycle.mjs"
+          node "$stage/verify-browser-transport.mjs"
 
   # Keep the original required-check name tied to every browser group.
   verify:
