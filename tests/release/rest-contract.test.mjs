@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { fingerprintContract, pgJsonbText, checkDatabaseRest } from '../../scripts/release/rest-contract.mjs';
 import { digest } from '../../scripts/release/guards.mjs';
 import { inspectorMetadata, prepareInspectorSql, inspectorMigrationFile } from '../../scripts/release/prepare-rest-inspector.mjs';
-import { currentDatabaseContract, rankingDatabaseContract, watcherDatabaseContract } from '../../scripts/release/current-database-contract.mjs';
+import { currentDatabaseContract, rankingDatabaseContract, watcherDatabaseContract, compactDatabaseContract } from '../../scripts/release/current-database-contract.mjs';
 const contract=currentDatabaseContract();
 const nonce='40bf07e9-f27f-4717-b336-39ff1965241c';
 const now=Date.now();
@@ -106,7 +106,7 @@ test('only the two upstream watcher bodies change, and old bodies or settings bl
 });
 
 test('reviewed compact totals only update the existing reader body and reject stale or unexpected changes',async()=>{
-  const previous=watcherDatabaseContract(), restored=structuredClone(contract);
+  const previous=watcherDatabaseContract(), restored=compactDatabaseContract();
   const find=c=>c.readonly_routines.find(r=>r.name==='get_game_play_stats' && r.schema==='public');
   const {statsBody}=JSON.parse(readFileSync('scripts/release/reviewed-ranking-20261212.json'));
   const extra="       + coalesce((select sum(d.play_count)::bigint from private.lab_play_batch_days_v1 d\n"+
@@ -123,4 +123,26 @@ test('reviewed compact totals only update the existing reader body and reject st
     body.fingerprints=fingerprintContract(altered);
     await assert.rejects(checkDatabaseRest({fetcher:transport(body),nonce,now}),/DB contract mismatch: readonly_routines/);
   }
+});
+
+test('only six Supabase event trigger search paths change and the previous settings still block release',async()=>{
+  const previous=compactDatabaseContract(), restored=structuredClone(contract);
+  const changed=[];
+  for(const [index,r] of restored.event_triggers.entries()){
+    const before=previous.event_triggers[index];
+    if(r.function_schema!=='extensions')continue;
+    changed.push(r.name);
+    assert.deepEqual(before.config,['search_path=""']);
+    assert.deepEqual(r.config,['search_path=pg_catalog, pg_temp']);
+    for (const config of [before.config, null, ['search_path=public']]){
+      const drift=structuredClone(contract);
+      drift.event_triggers[index].config=config;
+      const body=valid();
+      body.fingerprints=fingerprintContract(drift);
+      await assert.rejects(checkDatabaseRest({fetcher:transport(body),nonce,now}),/DB contract mismatch: event_triggers/);
+    }
+    r.config=before.config;
+  }
+  assert.deepEqual(changed,['issue_graphql_placeholder','issue_pg_cron_access','issue_pg_graphql_access','issue_pg_net_access','pgrst_ddl_watch','pgrst_drop_watch']);
+  assert.deepEqual(restored,previous);
 });
