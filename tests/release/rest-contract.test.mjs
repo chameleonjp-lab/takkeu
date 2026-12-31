@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { fingerprintContract, pgJsonbText, checkDatabaseRest } from '../../scripts/release/rest-contract.mjs';
 import { digest } from '../../scripts/release/guards.mjs';
 import { inspectorMetadata, prepareInspectorSql, inspectorMigrationFile } from '../../scripts/release/prepare-rest-inspector.mjs';
-import { currentDatabaseContract, rankingDatabaseContract } from '../../scripts/release/current-database-contract.mjs';
+import { currentDatabaseContract, rankingDatabaseContract, watcherDatabaseContract } from '../../scripts/release/current-database-contract.mjs';
 const contract=currentDatabaseContract();
 const nonce='40bf07e9-f27f-4717-b336-39ff1965241c';
 const now=Date.now();
@@ -85,7 +85,7 @@ test('each pre-migration body, unknown change and privilege change still blocks 
 
 test('only the two upstream watcher bodies change, and old bodies or settings block release',async()=>{
   const previous=rankingDatabaseContract();
-  const restored=structuredClone(contract);
+  const restored=watcherDatabaseContract();
   const changed=[];
   for(const [index,trigger] of restored.event_triggers.entries()){
     const before=previous.event_triggers[index];
@@ -103,4 +103,24 @@ test('only the two upstream watcher bodies change, and old bodies or settings bl
   }
   assert.deepEqual(changed,['pgrst_ddl_watch','pgrst_drop_watch']);
   assert.deepEqual(restored,previous);
+});
+
+test('reviewed compact totals only update the existing reader body and reject stale or unexpected changes',async()=>{
+  const previous=watcherDatabaseContract(), restored=structuredClone(contract);
+  const find=c=>c.readonly_routines.find(r=>r.name==='get_game_play_stats' && r.schema==='public');
+  const {statsBody}=JSON.parse(readFileSync('scripts/release/reviewed-ranking-20261212.json'));
+  const extra="       + coalesce((select sum(d.play_count)::bigint from private.lab_play_batch_days_v1 d\n"+
+    "             where d.game_slug=m.game_slug and m.game_slug <> 'head_spinner'),0)\n";
+  const source=readFileSync('scripts/release/reviewed-compact-stats.sql','utf8');
+  assert.equal(source.replace(extra,''),statsBody);
+  assert.equal(find(restored).body,digest(source));
+  find(restored).body=find(previous).body;
+  assert.deepEqual(restored,previous);
+  for(const mutate of [r=>r.body=find(previous).body, r=>r.body='0'.repeat(64), r=>r.public_execute=!r.public_execute]){
+    const altered=structuredClone(contract);
+    mutate(find(altered));
+    const body=valid();
+    body.fingerprints=fingerprintContract(altered);
+    await assert.rejects(checkDatabaseRest({fetcher:transport(body),nonce,now}),/DB contract mismatch: readonly_routines/);
+  }
 });
