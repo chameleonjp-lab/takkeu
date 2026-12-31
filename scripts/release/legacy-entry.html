@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="ja"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>タッケウ — ラリーをつなごう</title>
+<link rel="canonical" href="https://chameleonjp.com/takkeu/">
+<meta property="og:title" content="タッケウ — ラリーをつなごう">
+<meta property="og:url" content="https://chameleonjp.com/takkeu/">
+<meta property="og:image" content="https://chameleonjp.com/takkeu/og-takkeu-v1.png">
+<noscript><meta http-equiv="refresh" content="0;url=https://chameleonjp.com/takkeu/"></noscript>
+</head><body>
+<a href="https://chameleonjp.com/takkeu/">タッケウ — ラリーをつなごう ｜ chameleonjp.com</a>
+<script>
+(() => {
+  if (location.origin !== 'https://chameleonjp-lab.github.io') return;
+  const target = new URL('https://chameleonjp.com/takkeu/');
+  const query = new URLSearchParams(location.search);
+  const lang = query.get('lang');
+  if (['ja','en','es','pt-BR','zh-Hans','fr','de','ko','ru','it','zh-Hant','id','tr','vi','th'].includes(lang))
+    target.searchParams.set('lang', lang);
+  for (const key of ['mode','difficulty','course','tab','metric']) {
+    const value = query.get(key);
+    if (value && /^[a-zA-Z0-9_-]{1,64}$/.test(value)) target.searchParams.set(key, value);
+  }
+  document.querySelector('a').href = target.href;
+  let moved = false;
+  function move() {
+    if (moved) return;
+    moved = true;
+    location.replace(target.href);
+  }
+  // Only the existing sender can flush previously queued starts.
+  setTimeout(move, 1500);
+  import('/chameleonjp_lab/migration-retry.mjs')
+    .then(module => module.retryPending())
+    .then(result => result.pending ? setTimeout(move, 700) : move(), move);
+})();
+</script></body></html>
+

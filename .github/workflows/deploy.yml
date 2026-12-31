@@ -142,6 +142,25 @@ jobs:
           path: artifacts/pages
       - name: Verify exact uploaded tar bytes against the CI matched manifest
         run: node scripts/release/distribution.mjs tar artifacts/pages/artifact.tar artifacts/release-contract/pages-manifest.json
+      - name: Prepare and compare both old-link files with the reviewed source
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -q --proto '=https' --retry 2 --max-time 30 -fsS 'https://chameleonjp.com/takkeu/' -o "$RUNNER_TEMP/destination.html"
+          grep -qi '<title' "$RUNNER_TEMP/destination.html"
+          if grep -q 'migration-retry.mjs' "$RUNNER_TEMP/destination.html"; then exit 1; fi
+          mkdir legacy-site
+          cp scripts/release/legacy-entry.html legacy-site/index.html
+          printf '<!-- %s -->\n' "$EXPECTED_SHA" >> legacy-site/index.html
+          cp legacy-site/index.html legacy-site/play.html
+          tar --format=ustar -cf "$RUNNER_TEMP/artifact.tar" -C legacy-site ./index.html ./play.html
+          node scripts/release/distribution.mjs redirect-tar "$RUNNER_TEMP/artifact.tar"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: legacy-entry
+          path: ${{ runner.temp }}/artifact.tar
+          if-no-files-found: error
+          retention-days: 1
       - name: Recheck formal merge, latest CI, Environment and current main immediately before release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -160,13 +179,13 @@ jobs:
         id: deployment
         uses: actions/deploy-pages@v4
         with:
-          artifact_name: github-pages
+          artifact_name: legacy-entry
           timeout: '600000'
           error_count: '3'
-      - name: Verify published SHA, all static bytes, 3500 version and production DB
+      - name: Verify redirect SHA, both published files and production DB
         env:
           PAGE_URL: ${{ steps.deployment.outputs.page_url }}
-        run: node scripts/release/distribution.mjs live artifacts/release-contract/pages-manifest.json
+        run: node scripts/release/distribution.mjs live-redirect artifacts/release-contract/pages-manifest.json
       - name: Explain release failure without destructive rollback
         if: failure()
         run: |

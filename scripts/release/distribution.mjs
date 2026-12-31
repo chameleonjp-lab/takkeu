@@ -60,6 +60,35 @@ export async function verifyPublished(manifest,url,{fetcher=fetch}={}) {
   }
   return {commit:manifest.commit,url,files:Object.keys(manifest.files).length,result:'matched'};
 }
+// The old host receives only these two fixed entry files. The game's complete
+// CI/build/tar checks above still apply, but its assets are not deployed here.
+const redirects=['index.html','play.html'];
+function entryBytes(expected) {
+  if(!/^[0-9a-f]{40}$/.test(expected??''))throw Error('Invalid redirect commit');
+  return Buffer.concat([readFileSync('scripts/release/legacy-entry.html'),Buffer.from('<!-- '+expected+' -->\n')]);
+}
+export function verifyRedirectTar(path,expected) {
+  const names=execFileSync('tar',['-tf',path],{encoding:'utf8'}).trim().split('\n');
+  if(!isDeepStrictEqual(names,redirects.map(k=>'./'+k)))throw Error('Unexpected redirect inventory');
+  const bytes=entryBytes(expected);
+  for(const name of names) {
+    if(!execFileSync('tar',['-xOf',path,name]).equals(bytes))throw Error('Redirect archive differs');
+  }
+}
+export async function verifyRedirect(manifest,url,expected,{fetcher=fetch}={}) {
+  validManifest(manifest);
+  if(url!=='https://chameleonjp-lab.github.io/takkeu/' || expected!==manifest.commit)
+    throw Error('Redirect deployment identity mismatch');
+  const bytes=entryBytes(expected);
+  for(const name of redirects){
+    const target=new URL(name,url);
+    target.searchParams.set('release',expected);
+    target.searchParams.set('probe',randomUUID());
+    const r=await fetcher(target.href,{method:'GET',redirect:'error',headers:{'Cache-Control':'no-cache'},signal:AbortSignal.timeout(15000)});
+    if(!r.ok || !Buffer.from(await r.arrayBuffer()).equals(bytes))throw Error('Published redirect differs: '+name);
+  }
+  return {commit:expected,url,files:redirects.length,result:'matched'};
+}
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)) {
   try {
     const [command,a,b]=process.argv.slice(2);
@@ -68,11 +97,12 @@ if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)) {
       mkdirSync(dirname(b),{recursive:true});writeFileSync(b,JSON.stringify(m,null,2)+'\n');console.log(`Distribution bound to ${m.commit}, ${Object.keys(m.files).length} files`);
     }else if(command==='compare')matchManifest(JSON.parse(readFileSync(a)),JSON.parse(readFileSync(b)));
     else if(command==='tar')verifyTar(a,JSON.parse(readFileSync(b)));
-    else if(command==='live') {
+    else if(command==='redirect-tar')verifyRedirectTar(a,process.env.EXPECTED_SHA);
+    else if(command==='live'||command==='live-redirect') {
       const m=JSON.parse(readFileSync(a));let result;
       // Bounded CDN convergence only; no deployment/DB write or infinite rerun.
       for(let attempt=1;attempt<=3;attempt++) {
-        try{result=await verifyPublished(m,process.env.PAGE_URL);break;}
+        try{result=command==='live-redirect' ? await verifyRedirect(m,process.env.PAGE_URL,process.env.EXPECTED_SHA) : await verifyPublished(m,process.env.PAGE_URL);break;}
         catch(error){if(attempt===3)throw error;console.error(`Published file verification attempt ${attempt}/3 failed; checking again in 5 seconds`);await new Promise(r=>setTimeout(r,5000));}
       }
       const db=await checkDatabaseRest();console.log(JSON.stringify({...result,database:db.result}));
